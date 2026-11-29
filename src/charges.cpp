@@ -6,6 +6,7 @@
  #include <sys/stat.h>
  #include <filesystem>
  #include <vector>
+#include <algorithm>
 
 
 #include "include/charges.h"
@@ -54,6 +55,7 @@ Charges::Charges(Config ConfInput){
   // set_output_tests();
   // Set the safety Tmin
   safe_Tmin = 1.1*config_set.get_TMin();
+  T_cut = config.get_TCut();
 }
 
 Charges::~Charges(){
@@ -452,16 +454,22 @@ void Charges::assert_T_in_range(double T, int which, const char * caller){
   }
 }
 
-void Charges::assert_eta_in_range(double eta, const char * caller){
+double Charges::clamp_eta_to_table(double eta, const char * caller){
   // Checked against the tabulated range, which is what bounds validity; the
   // run's own range may differ.
-  if( eta < config_set.get_ETAMIN() || eta > config_set.get_ETAMAX() ){
+  // Round-off is tolerated and clamped: the run grid eta = i*dETA + ETAMIN can land a few ulp past the last
+  // table node (e.g. -10 + 100*0.2 = 10.000000000000002 when the compiler fuses it into an FMA, as clang does
+  // on arm64), and the quark splines (gsl_spline2d_eval in eta) reject any point outside the table.
+  const double emin = config_set.get_ETAMIN(), emax = config_set.get_ETAMAX();
+  const double tol = 1e-9*(emax - emin);
+  if( eta < emin - tol || eta > emax + tol ){
     std::cerr<<"\n[ Charges::FATAL ] "<<caller<<": eta = "<<eta
              <<" is outside the tabulated range ["<<config_set.get_ETAMIN()
              <<", "<<config_set.get_ETAMAX()<<"].\n"
              <<"  Widen 'Grid: ETA_RANGE' and regenerate the tables.\n"<<std::endl;
     exit(EXIT_FAILURE);
   }
+  return std::min(std::max(eta, emin), emax);
 }
 
 // Below safe_Tmin the table is read at safe_Tmin (lowT clamps the argument) and
@@ -475,6 +483,10 @@ void Charges::assert_eta_in_range(double eta, const char * caller){
 // linearly in T (dilute limit), continuously at T_lin_low. Without this, a local
 // power p close to 0 (forward eta) would keep the charge finite at T -> 0.
 static constexpr double T_lin_low = 0.01;   // fm^-2
+// Below T_cut (config TCut, default 1e-3 fm^-2) in either nucleus every charge is set to 0: all of them vanish
+// as T1 -> 0 or T2 -> 0 (gluons need both dipoles; quarks of one nucleus need its valence density and the
+// other nucleus to scatter on). Gaussian nucleons never give T = 0, so without the cut the whole dilute
+// grid (most of a pp event) goes through the low-T branch above at several table calls per cell.
 
 static inline double lowT(double T, double Tsafe){ return (T < Tsafe) ? Tsafe : T; }
 
@@ -490,7 +502,8 @@ static inline double lowT_factor(double T, double Tsafe, double f_lo, double f_h
 double Charges::gluon_energy(double eta, double T1, double T2){
   assert_T_in_range(T1, 1, "gluon_energy");
   assert_T_in_range(T2, 2, "gluon_energy");
-  assert_eta_in_range(eta, "gluon_energy");
+  if(T1 < T_cut || T2 < T_cut){ return 0.0; }
+  eta = clamp_eta_to_table(eta, "gluon_energy");
   const double Ts = safe_Tmin;
   const double T1c = lowT(T1, Ts);
   const double T2c = lowT(T2, Ts);
@@ -543,7 +556,8 @@ double Charges::gluon_energy(double eta, double T1, double T2){
 double Charges::quark_energy(double eta, double T1, double T2){
   assert_T_in_range(T1, 1, "quark_energy");
   assert_T_in_range(T2, 2, "quark_energy");
-  assert_eta_in_range(eta, "quark_energy");
+  if(T1 < T_cut || T2 < T_cut){ return 0.0; }
+  eta = clamp_eta_to_table(eta, "quark_energy");
   const double Ts = safe_Tmin;
   const double T1c = lowT(T1, Ts);
   const double T2c = lowT(T2, Ts);
@@ -583,9 +597,10 @@ double Charges::u_density(double eta, double T1p,double T1n, double T2p, double 
   double T1 = T1p + T1n;
   double T2 = T2p + T2n;
 
+  if(T1 < T_cut || T2 < T_cut){ return 0.0; }
   assert_T_in_range(T1, 1, "u_density");
   assert_T_in_range(T2, 2, "u_density");
-  assert_eta_in_range(eta, "u_density");
+  eta = clamp_eta_to_table(eta, "u_density");
   const double Ts = safe_Tmin;
   const double T1c = lowT(T1, Ts);
   const double T2c = lowT(T2, Ts);
@@ -621,9 +636,10 @@ double Charges::d_density(double eta, double T1p,double T1n, double T2p, double 
   double T1 = T1p + T1n;
   double T2 = T2p + T2n;
 
+  if(T1 < T_cut || T2 < T_cut){ return 0.0; }
   assert_T_in_range(T1, 1, "d_density");
   assert_T_in_range(T2, 2, "d_density");
-  assert_eta_in_range(eta, "d_density");
+  eta = clamp_eta_to_table(eta, "d_density");
   const double Ts = safe_Tmin;
   const double T1c = lowT(T1, Ts);
   const double T2c = lowT(T2, Ts);
@@ -655,7 +671,8 @@ double Charges::d_density(double eta, double T1p,double T1n, double T2p, double 
 double Charges::s_density(double eta, double T1, double T2){
   assert_T_in_range(T1, 1, "s_density");
   assert_T_in_range(T2, 2, "s_density");
-  assert_eta_in_range(eta, "s_density");
+  if(T1 < T_cut || T2 < T_cut){ return 0.0; }
+  eta = clamp_eta_to_table(eta, "s_density");
   const double Ts = safe_Tmin;
   const double T1c = lowT(T1, Ts);
   const double T2c = lowT(T2, Ts);

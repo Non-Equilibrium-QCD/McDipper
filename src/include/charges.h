@@ -56,7 +56,7 @@ class Charges{
     void set_eta_warning_off(){eta_warning=false;}
 
     void assert_T_in_range(double T, int which, const char * caller);
-    void assert_eta_in_range(double eta, const char * caller);
+    double clamp_eta_to_table(double eta, const char * caller);   // exits if eta is outside the table; clamps round-off
 
 
     // TEST (OUTPUT) FUNCTIONS 
@@ -132,6 +132,7 @@ class Charges{
     double safe_limit= 1e-4;
     bool initialized=false;
     double safe_Tmin = 0.1;
+    double T_cut = 1e-3;   // config TCut: charges are 0 where min(T1,T2) < T_cut
 
 };
 

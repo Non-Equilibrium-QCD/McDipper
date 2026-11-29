@@ -162,6 +162,7 @@ class Config{
 
     double get_TMax(){return TMax;}
     double get_TMin(){return TMin;}
+    double get_TCut(){return TCut;}
     int get_NT(){return NT;}
     double get_dT(){return dT;}
 
@@ -284,6 +285,8 @@ class Config{
     // Thickness_Parameters
     double TMax=-1;
     double TMin=-1;
+    // Charges are zero where min(T1, T2) < TCut [fm^-2] (dilute edges; see Charges). 0 = off.
+    double TCut=1e-3;
     int NT=-1;
     double dT;
     

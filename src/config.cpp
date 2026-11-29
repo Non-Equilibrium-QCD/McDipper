@@ -295,6 +295,7 @@ void Config::process_thickness_parameters(std::string testline){
   get_name_and_value(testline,name_t,value_t);
   if(name_t=="TMax"){TMax=std::stod(value_t);}
   if(name_t=="TMin"){TMin=std::stod(value_t);}
+  if(name_t=="TCut"){TCut=std::stod(value_t);}
   if(name_t=="NT"){NT=std::stoi(value_t);}
 }
 
@@ -387,6 +388,7 @@ void Config::terminal_setup_output(){
   std::cout<< "                 Hotspots  number = " << Nq << "\n";
   std::cout<< "                 Hotspots  mode = " << hotspots_mode << "\n";
   }
+  std::cout<< "  Charge cutoff: charges = 0 where min(T1,T2) < TCut = " << TCut << " fm^-2" << (TCut>0 ? "" : " (off)") << "\n";
   std::cout<< "|--------------------------------- Model Parameters -------------------------------------|\n";
   if(cModel==Model::GBW){
   std::cout<< "               Q02="<<ModelPars[0]<<" GeV^2,    x0="<<ModelPars[1]<<",   lambda="<<ModelPars[2]<<",   XCut="<<ModelPars[3]<<" \n";
@@ -493,6 +495,7 @@ void Config::dump(std::string OUTPATH){
   config_f << "    TMax: "<< TMax<<"\n";
   config_f << "    TMin: "<< TMin<<"\n";
   config_f << "    NT: "<< NT<<"\n";
+  config_f << "    TCut: "<< TCut<<"\n";
   config_f << "\n";
   config_f << "Model_Parameters:\n";
   if(cModel==Model::GBW){
@@ -722,6 +725,7 @@ Config::Config(const Config& OldConf){
    //Thickness_Parameters
    TMax= OldConf.TMax;
    TMin= OldConf.TMin;
+   TCut= OldConf.TCut;
    NT= OldConf.NT;
 }
 
