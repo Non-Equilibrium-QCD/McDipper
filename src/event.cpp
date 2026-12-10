@@ -1641,7 +1641,7 @@ void Event::print_glauber_data_to_file(Nucleus * N1,Nucleus * N2){
 	global_name << OUTPATH <<"/Global.dat" ;
 	global_f.open(global_name.str(), std::ios_base::app);
 	if(EventID==0){
-		global_f<<  "Event\tN_part_1\tN_part_2\tN_coll_1\tN_coll_2\tbx\tby";
+		global_f<<  "Event\tN_part_1\tN_part_2\tN_coll_1\tN_coll_2\tbx\tby\t";
 		global_f<<  "E_g\tE_q\tE_tot\t";
 		global_f<<  "dEg_deta\tdEq_deta\tdE_deta\t";
 		global_f<<  "Int(egtau)2/3\tInt(eqtau)2/3\tInt(egtau+eqtau)2/3\t";
