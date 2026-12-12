@@ -5,6 +5,7 @@
 #define CHARGES_H
 #include <iostream>
 #include <vector>
+#include <atomic>
 
 #include <gsl/gsl_math.h>
 #include <gsl/gsl_interp2d.h>
@@ -133,6 +134,9 @@ class Charges{
     bool initialized=false;
     double safe_Tmin = 0.1;
     double T_cut = 1e-3;   // config TCut: charges are 0 where min(T1,T2) < T_cut
+    double Tmax_tab = 1e300;     // last tabulated thickness (min over the tables read); extrapolated above it
+    static constexpr double highT_limit = 2.0;   // stop if T > highT_limit * Tmax_tab
+    std::atomic<bool> T_high_warned{false};      // warn once per run (charges may be evaluated in OpenMP loops)
 
 };
 

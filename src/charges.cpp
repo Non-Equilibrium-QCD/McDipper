@@ -334,6 +334,7 @@ bool Charges::read_in_energy_gluons(){
     }
     for (int i1 = 0; i1 < NX; i1++) {T1array[i1]=T1Grid[i1]; }
     for (int i2 = 0; i2 < NY; i2++) {T2array[i2]=T2Grid[NX*i2]; }
+    Tmax_tab = std::min(Tmax_tab, std::min(T1array[NX-1], T2array[NY-1]));
 
     int nx = NX;
     int ny = NY;
@@ -390,6 +391,7 @@ bool Charges::read_in_nK_quark(int k, QuarkID qid){
   int neta = NETA;
   int nx = NX;
 
+  Tmax_tab = std::min(Tmax_tab, Tarray[NX-1]);
   for (int ik = 0; ik < NQComp; ik++) {
     // Bicubic for the same reason as the gluon table: this spline's two
     // coordinates are eta and thickness, and bilinear interpolation would put a
@@ -437,20 +439,27 @@ bool Charges::read_in_nK_quark(int k, QuarkID qid){
 
 
 void Charges::assert_T_in_range(double T, int which, const char * caller){
-  // Below the table range the charges are extrapolated linearly (see lowT),
-  // so only a negative thickness is an error.
+  // Below the table range the charges are extrapolated (see lowT), so a negative thickness is an error.
+  // Above the table range, up to highT_limit*TMax, they are extrapolated with a power law (see highT):
+  // hotspots with thickness fluctuations reach T slightly above TMax in rare cells. Far above it, the
+  // extrapolation is not trusted and the thickness more likely points to a bug, so the run stops.
   if( T < 0.0 ){
     std::cerr<<"\n[ Charges::FATAL ] "<<caller<<": thickness T"<<which<<" = "<<T
              <<" is negative, which points to a bug upstream.\n"<<std::endl;
     exit(EXIT_FAILURE);
   }
-  if( T > config_set.get_TMax() ){
+  if( T > highT_limit*Tmax_tab ){
     std::cerr<<"\n[ Charges::FATAL ] "<<caller<<": thickness T"<<which<<" = "<<T
-             <<" exceeds the tabulated TMax = "<<config_set.get_TMax()<<".\n"
-             <<"  Returning zero here would silently blank out the densest cells of the event.\n"
+             <<" exceeds "<<highT_limit<<" x the tabulated TMax = "<<Tmax_tab<<".\n"
+             <<"  Charges are extrapolated above TMax only up to that limit.\n"
              <<"  Raise 'Thickness: TMax' above "<<T<<" (leave margin) and regenerate the tables.\n"
              <<std::endl;
     exit(EXIT_FAILURE);
+  }
+  if( T > Tmax_tab && !T_high_warned.exchange(true) ){
+    std::cerr<<"[ Charges::WARNING ] "<<caller<<": thickness T"<<which<<" = "<<T
+             <<" above the tabulated TMax = "<<Tmax_tab<<"; extrapolated with a power law in T"
+             <<" (fitted between 0.9 TMax and TMax). Printed once per run.\n";
   }
 }
 
@@ -490,6 +499,23 @@ static constexpr double T_lin_low = 0.01;   // fm^-2
 
 static inline double lowT(double T, double Tsafe){ return (T < Tsafe) ? Tsafe : T; }
 
+// Above the last tabulated thickness Tm the table is read at Tm (clampT) and scaled by (T/Tm)^p, p fitted on the
+// table between highT_ref*Tm and Tm for the same eta and partner thickness (highT_factor); p = 1 where a table value
+// is not positive. The local power changes slowly near Tm: inside the MV_Fit / IP-Sat 5020 tables a law fitted on
+// T = 24-27 gives E(30) to 0.04-0.45 % (eta = 0), so T a few % above Tm is good to ~1e-4. Fitting on Tm/2-Tm instead
+// would overestimate p by up to 0.12 (IP-Sat). Rare (hotspots + thickness fluctuations, T a few % above Tm), and limited to T <= highT_limit*Tm by
+// assert_T_in_range. With both T1 and T2 above Tm the two factors multiply (exact for a product of power laws).
+static inline double clampT(double T, double Tsafe, double Tm){ return (T > Tm) ? Tm : lowT(T, Tsafe); }
+
+static constexpr double highT_ref = 0.9;
+
+static inline double highT_factor(double T, double Tm, double f_top, double f_ref){
+  if(T <= Tm){ return 1.0; }
+  double p = 1.0;
+  if(f_top > 0.0 && f_ref > 0.0){ p = log(f_top/f_ref)/log(1.0/highT_ref); }
+  return pow(T/Tm, p);
+}
+
 static inline double lowT_factor(double T, double Tsafe, double f_lo, double f_hi){
   if(T >= Tsafe){ return 1.0; }
   double p = 1.0;
@@ -505,8 +531,9 @@ double Charges::gluon_energy(double eta, double T1, double T2){
   if(T1 < T_cut || T2 < T_cut){ return 0.0; }
   eta = clamp_eta_to_table(eta, "gluon_energy");
   const double Ts = safe_Tmin;
-  const double T1c = lowT(T1, Ts);
-  const double T2c = lowT(T2, Ts);
+  const double Tm = Tmax_tab;
+  const double T1c = clampT(T1, Ts, Tm);
+  const double T2c = clampT(T2, Ts, Tm);
 
   // Table value at (T1c, T2c), interpolated in eta.
   auto E = [&](double T1c, double T2c){
@@ -550,6 +577,8 @@ double Charges::gluon_energy(double eta, double T1, double T2){
   double val = E(T1c, T2c);
   if(T1 < Ts){ val *= lowT_factor(T1, Ts, E(Ts, T2c), E(2.0*Ts, T2c)); }
   if(T2 < Ts){ val *= lowT_factor(T2, Ts, E(T1c, Ts), E(T1c, 2.0*Ts)); }
+  if(T1 > Tm){ val *= highT_factor(T1, Tm, E(Tm, T2c), E(highT_ref*Tm, T2c)); }
+  if(T2 > Tm){ val *= highT_factor(T2, Tm, E(T1c, Tm), E(T1c, highT_ref*Tm)); }
   return val;
 }
 
@@ -559,12 +588,14 @@ double Charges::quark_energy(double eta, double T1, double T2){
   if(T1 < T_cut || T2 < T_cut){ return 0.0; }
   eta = clamp_eta_to_table(eta, "quark_energy");
   const double Ts = safe_Tmin;
-  const double T1c = lowT(T1, Ts);
-  const double T2c = lowT(T2, Ts);
+  const double Tm = Tmax_tab;
+  const double T1c = clampT(T1, Ts, Tm);
+  const double T2c = clampT(T2, Ts, Tm);
   // Spline in (eta, target thickness), with the power-law factor below Ts.
   auto Q = [&](gsl_spline2d * sp, gsl_interp_accel * xa, gsl_interp_accel * ya, double T, double Tc){
     double v = gsl_spline2d_eval(sp,eta,Tc,xa,ya);
     if(T < Ts){ v *= lowT_factor(T, Ts, v, gsl_spline2d_eval(sp,eta,2.0*Ts,xa,ya)); }
+    if(T > Tm){ v *= highT_factor(T, Tm, v, gsl_spline2d_eval(sp,eta,highT_ref*Tm,xa,ya)); }
     return v;
   };
   {
@@ -602,12 +633,14 @@ double Charges::u_density(double eta, double T1p,double T1n, double T2p, double 
   assert_T_in_range(T2, 2, "u_density");
   eta = clamp_eta_to_table(eta, "u_density");
   const double Ts = safe_Tmin;
-  const double T1c = lowT(T1, Ts);
-  const double T2c = lowT(T2, Ts);
+  const double Tm = Tmax_tab;
+  const double T1c = clampT(T1, Ts, Tm);
+  const double T2c = clampT(T2, Ts, Tm);
   // Spline in (eta, target thickness), with the power-law factor below Ts.
   auto Q = [&](gsl_spline2d * sp, gsl_interp_accel * xa, gsl_interp_accel * ya, double T, double Tc){
     double v = gsl_spline2d_eval(sp,eta,Tc,xa,ya);
     if(T < Ts){ v *= lowT_factor(T, Ts, v, gsl_spline2d_eval(sp,eta,2.0*Ts,xa,ya)); }
+    if(T > Tm){ v *= highT_factor(T, Tm, v, gsl_spline2d_eval(sp,eta,highT_ref*Tm,xa,ya)); }
     return v;
   };
   {
@@ -641,12 +674,14 @@ double Charges::d_density(double eta, double T1p,double T1n, double T2p, double 
   assert_T_in_range(T2, 2, "d_density");
   eta = clamp_eta_to_table(eta, "d_density");
   const double Ts = safe_Tmin;
-  const double T1c = lowT(T1, Ts);
-  const double T2c = lowT(T2, Ts);
+  const double Tm = Tmax_tab;
+  const double T1c = clampT(T1, Ts, Tm);
+  const double T2c = clampT(T2, Ts, Tm);
   // Spline in (eta, target thickness), with the power-law factor below Ts.
   auto Q = [&](gsl_spline2d * sp, gsl_interp_accel * xa, gsl_interp_accel * ya, double T, double Tc){
     double v = gsl_spline2d_eval(sp,eta,Tc,xa,ya);
     if(T < Ts){ v *= lowT_factor(T, Ts, v, gsl_spline2d_eval(sp,eta,2.0*Ts,xa,ya)); }
+    if(T > Tm){ v *= highT_factor(T, Tm, v, gsl_spline2d_eval(sp,eta,highT_ref*Tm,xa,ya)); }
     return v;
   };
   {
@@ -674,12 +709,14 @@ double Charges::s_density(double eta, double T1, double T2){
   if(T1 < T_cut || T2 < T_cut){ return 0.0; }
   eta = clamp_eta_to_table(eta, "s_density");
   const double Ts = safe_Tmin;
-  const double T1c = lowT(T1, Ts);
-  const double T2c = lowT(T2, Ts);
+  const double Tm = Tmax_tab;
+  const double T1c = clampT(T1, Ts, Tm);
+  const double T2c = clampT(T2, Ts, Tm);
   // Spline in (eta, target thickness), with the power-law factor below Ts.
   auto Q = [&](gsl_spline2d * sp, gsl_interp_accel * xa, gsl_interp_accel * ya, double T, double Tc){
     double v = gsl_spline2d_eval(sp,eta,Tc,xa,ya);
     if(T < Ts){ v *= lowT_factor(T, Ts, v, gsl_spline2d_eval(sp,eta,2.0*Ts,xa,ya)); }
+    if(T > Tm){ v *= highT_factor(T, Tm, v, gsl_spline2d_eval(sp,eta,highT_ref*Tm,xa,ya)); }
     return v;
   };
   {
